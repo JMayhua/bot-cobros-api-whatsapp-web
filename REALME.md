@@ -1,6 +1,6 @@
-# 🤖 Bot de Cobros por WhatsApp — Versión wppconnect
+# 🤖 Bot de Cobros por WhatsApp — Versión WhatsApp Web API
 
-Bot de automatización de cobros y notificaciones por WhatsApp, integrado con el sistema de gestión **UCRM**. Envía recordatorios de pago, confirma pagos automáticamente y procesa comprobantes con OCR.
+Bot de automatización de cobros y notificaciones por WhatsApp usando **WhatsApp Web**, integrado con el sistema de gestión **UCRM**. Versión mejorada con mayor estabilidad y nuevas funcionalidades respecto a la versión anterior.
 
 ---
 
@@ -25,8 +25,22 @@ El bot está diseñado con un sistema de envío responsable que respeta los lím
 - 🔄 **Ciclos de 5 días** — no repite el mismo cliente hasta que pase el ciclo
 - 🕐 **Horario controlado** — solo envía entre 8 AM y 6 PM
 - 🧠 **Sistema de tracking** — guarda historial en archivos JSON para no repetir
+- ✅ **Verifica si el cliente ya pagó** antes de enviar cada recordatorio
 
 Gracias a este sistema, el comportamiento del bot es idéntico al de una persona enviando mensajes manualmente, lo cual prácticamente elimina el riesgo de bloqueo.
+
+---
+
+## 🆚 Diferencias con la versión anterior (wppconnect)
+
+| Característica | Versión anterior | Esta versión |
+|---|---|---|
+| Verificación de pago antes de enviar | ❌ No | ✅ Sí |
+| Validación de servicios por cliente | Básica | Completa |
+| Cola de recordatorios optimizada | ❌ No | ✅ Sí |
+| Sistema anti-duplicado mejorado | Básico | Avanzado |
+| Endpoints de administración | Pocos | Completos |
+| Bloqueo anti-procesamiento simultáneo | ❌ No | ✅ Sí |
 
 ---
 
@@ -59,8 +73,8 @@ Gracias a este sistema, el comportamiento del bot es idéntico al de una persona
 
 ```bash
 # 1. Clonar el repositorio
-git clone https://github.com/tu-usuario/bot-cobros-whatsapp-wppconnect.git
-cd bot-cobros-whatsapp-wppconnect
+git clone https://github.com/tu-usuario/bot-cobros-whatsapp-v2.git
+cd bot-cobros-whatsapp-v2
 
 # 2. Instalar dependencias
 npm install
@@ -108,6 +122,7 @@ Cada 5 min   →  Monitor detecta pagos nuevos en UCRM
                   → Envía PDF del recibo automáticamente
 
 8AM - 6PM    →  Recordatorios de deuda (1 cliente cada 10 min)
+                  → Verifica primero si el cliente ya pagó
                   → Mensaje personalizado con detalle de facturas
                   → PDF de cada factura adjunto
 
@@ -131,7 +146,7 @@ Una vez corriendo, el bot expone un servidor en el puerto 3000:
 | `/health` | Estado del sistema y WhatsApp |
 | `/ciclo` | Estado del ciclo actual de recordatorios |
 | `/reiniciar-ciclo` | Fuerza reinicio del ciclo |
-| `/verificar-cola` | Verifica facturas en cola de envío |
+| `/verificar-cola` | Verifica facturas en cola y detecta las ya pagadas |
 | `/limpiar-cola` | Elimina facturas ya pagadas de la cola |
 | `/vouchers` | Lista comprobantes recibidos |
 | `/shutdown` | Apagado limpio del sistema |
@@ -155,4 +170,4 @@ Una vez corriendo, el bot expone un servidor en el puerto 3000:
 
 ## 👨‍💻 Sobre el proyecto
 
-Desarrollado para automatizar el proceso de cobros en empresas proveedoras de internet (ISP) que usan UCRM como sistema de gestión. Reduce el trabajo manual del administrador y mejora la tasa de cobro al contactar a los clientes de forma oportuna y personalizada.
+Desarrollado para automatizar el proceso de cobros en empresas proveedoras de internet (ISP) que usan UCRM como sistema de gestión. Esta versión mejorada incluye validaciones más robustas, mejor control de duplicados y un sistema de cola optimizado que garantiza que ningún cliente reciba mensajes innecesarios si ya realizó su pago.

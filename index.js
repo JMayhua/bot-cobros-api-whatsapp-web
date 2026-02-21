@@ -7,9 +7,8 @@ require('dotenv').config();
 const axios = require('axios');
 const nodemailer = require('nodemailer');
 const express = require('express');
-const wppconnect = require('@wppconnect-team/wppconnect');
+const { Client, LocalAuth, MessageMedia } = require('whatsapp-web.js');
 let client = null;
-const qrcode = require('qrcode-terminal');
 const fs = require('fs');
 const path = require('path');
 const https = require('https');
@@ -357,216 +356,129 @@ let clientReady = false;
 async function inicializarWhatsApp() {
     try {
         console.log('🔗 Iniciando conexión con WhatsApp...');
-        
-        client = await wppconnect.create({
-            session: 'ucrm-bot',
-            catchQR: (base64Qr, asciiQR, attempts) => {
-                console.log('🔗 ESCANEA ESTE QR CON TU TELÉFONO');
-                console.log(`Intento ${attempts}/5`);
-                console.log(asciiQR);
-                console.log('Esperando confirmación...');
-            },
-            statusFind: (statusSession) => {
-                console.log('🔄 Estado:', statusSession);
-            },
-            headless: true,
-            devtools: false,
-            useChrome: true,
-            logQR: false,
-            
-            // ✅ NUEVO: Argumentos de Chrome optimizados
-            browserArgs: [
-                '--no-sandbox', 
-                '--disable-setuid-sandbox',
-                '--disable-dev-shm-usage',
-                '--disable-accelerated-2d-canvas',
-                '--no-first-run',
-                '--no-zygote',
-                '--disable-gpu',
-                '--disable-software-rasterizer'
-            ],
-            
-            // ✅ NUEVO: Timeouts aumentados (3 minutos)
-            puppeteerOptions: {
-                timeout: 180000,
-                protocolTimeout: 180000
-            },
-            
-            // ✅ NUEVO: No cerrar automáticamente
-            autoClose: 0
+
+        client = new Client({
+            authStrategy: new LocalAuth({ clientId: 'ucrm-bot' }),
+            puppeteer: {
+                headless: true,
+                args: [
+                    '--no-sandbox',
+                    '--disable-setuid-sandbox',
+                    '--disable-dev-shm-usage',
+                    '--disable-accelerated-2d-canvas',
+                    '--no-first-run',
+                    '--no-zygote',
+                    '--disable-gpu'
+                ]
+            }
         });
-        
-        console.log('✅ WhatsApp autenticado');
-        console.log('✅ WhatsApp conectado correctamente');
-        
-        whatsappClient = client;
-        whatsappReady = true;
-        clientReady = true;
-        
-        console.log('✅ Cliente completamente listo para operaciones');
-        
-    
- // ========================================
-        // HANDLER DE MENSAJES - LÍNEA ~400
-        // ========================================
-        // ========================================
-// HANDLER DE MENSAJES - CORREGIDO
-// ========================================
-client.onMessage(async (message) => {
-    // ✅ Ignorar mensajes propios
-    if (message.fromMe) return;
-    
-    // ✅ Ignorar grupos
-    if (message.isGroupMsg) return;
-    
-    // 🔒 IGNORAR ESTADOS Y BROADCASTS - PRIMERA VALIDACIÓN
-    if (message.from.includes('status@broadcast') || message.from.includes('broadcast')) {
-        return; // Sin log para evitar spam
-    }
-    
-    const msgId = message.id;
-    if (mensajesProcesados.has(msgId)) {
-        return;
-    }
-    mensajesProcesados.add(msgId);
-    
-    // Limpiar mensajes antiguos del Set
-    if (Date.now() - ultimaLimpiezaMensajes > 300000) {
-        if (mensajesProcesados.size > 1000) {
-            const mensajesArray = Array.from(mensajesProcesados);
-            mensajesProcesados.clear();
-            mensajesArray.slice(-500).forEach(id => mensajesProcesados.add(id));
-        }
-        ultimaLimpiezaMensajes = Date.now();
-    }
-    
-    // ✅ Obtener teléfono correctamente
-    // ✅ Obtener teléfono correctamente
-    let telefono = message.from.replace('@c.us', '');
-    
-    // ✅ NUEVO: Proteger contra mensajes sin texto (stickers, audios, reacciones)
-    if (!message.body || typeof message.body !== 'string') {
-        console.log(`📨 Mensaje sin texto de ${telefono} (tipo: ${message.type || 'desconocido'}) - IGNORADO`);
-        return;
-    }
-    
-    const texto = message.body.toLowerCase().trim();
-    const tieneImagen = message.mimetype && message.mimetype.includes('image');
-    
-    console.log(`\n📨 Mensaje de ${telefono}: "${message.body}"`);
-    
-    // ========================================
-    // PASO 1: BUSCAR CLIENTE EN UCRM
-    // ========================================
-    const cliente = await buscarClientePorTelefono(telefono);
-    
-    if (cliente) {
-        // ✅ CLIENTE ENCONTRADO
-        console.log(`   ✅ Cliente encontrado: ${cliente.firstName} ${cliente.lastName}`);
-        
-        // Si envía imagen (comprobante)
-        if (tieneImagen) {
-            console.log('   📸 Comprobante recibido, procesando...');
-            await procesarVoucher(telefono, message, client);
-            return;
-        }
-        
-        // Si dice "Ya pagué"
-        const palabrasPago = [
-            'ya pague', 'ya pagué', 'ya pagó', 'pague', 'pagué'
-        ];
-        
-        const mencionaPago = palabrasPago.some(palabra => texto.includes(palabra));
-        
-        if (mencionaPago) {
-            console.log('💰 Cliente dice "Ya pagué" - Verificando...');
-            
-            if (!puedeResponder(telefono, 'pago')) {
-                console.log('   ⏭️  Ya se verificó pago recientemente');
+
+        client.on('qr', (qr) => {
+            console.log('🔗 ESCANEA ESTE QR CON TU TELÉFONO:');
+            require('qrcode-terminal').generate(qr, { small: true });
+        });
+
+        client.on('ready', () => {
+            console.log('✅ WhatsApp conectado correctamente');
+            whatsappClient = client;
+            whatsappReady = true;
+            clientReady = true;
+            console.log('✅ Cliente completamente listo para operaciones');
+        });
+
+        client.on('message', async (message) => {
+            if (message.fromMe) return;
+            if (message.from.includes('status@broadcast')) return;
+
+            const msgId = message.id._serialized;
+            if (mensajesProcesados.has(msgId)) return;
+            mensajesProcesados.add(msgId);
+
+            if (Date.now() - ultimaLimpiezaMensajes > 300000) {
+                if (mensajesProcesados.size > 1000) {
+                    const arr = Array.from(mensajesProcesados);
+                    mensajesProcesados.clear();
+                    arr.slice(-500).forEach(id => mensajesProcesados.add(id));
+                }
+                ultimaLimpiezaMensajes = Date.now();
+            }
+
+            let telefono = message.from.replace('@c.us', '');
+
+            if (!message.body || typeof message.body !== 'string') {
+                if (message.hasMedia) {
+                    // continúa abajo
+                } else {
+                    console.log(`📨 Mensaje sin texto de ${telefono} - IGNORADO`);
+                    return;
+                }
+            }
+
+            const texto = message.body ? message.body.toLowerCase().trim() : '';
+            const tieneImagen = message.hasMedia && message.type === 'image';
+
+            console.log(`\n📨 Mensaje de ${telefono}: "${message.body || '[imagen]'}"`);
+
+            const clienteUCRM = await buscarClientePorTelefono(telefono);
+
+            if (clienteUCRM) {
+                console.log(`   ✅ Cliente encontrado: ${clienteUCRM.firstName} ${clienteUCRM.lastName}`);
+
+                if (tieneImagen) {
+                    console.log('   📸 Comprobante recibido, procesando...');
+                    await procesarVoucher(telefono, message, client);
+                    return;
+                }
+
+                const palabrasPago = ['ya pague', 'ya pagué', 'ya pagó', 'pague', 'pagué'];
+                const mencionaPago = palabrasPago.some(p => texto.includes(p));
+
+                if (mencionaPago) {
+                    if (!puedeResponder(telefono, 'pago')) return;
+                    await verificarPagoCliente(telefono, client, true);
+                    return;
+                }
+
+                console.log('ℹ️  Mensaje ignorado');
                 return;
             }
-            
-            await verificarPagoCliente(telefono, client, true);
-            return;
-        }
-        
-        // Mensaje normal - ignorar
-        console.log('ℹ️  Mensaje ignorado (no es voucher ni "ya pagué")');
-        return;
-    }
-    
-    // ========================================
-    // PASO 2: CLIENTE NO ENCONTRADO
-    // ========================================
-    console.log(`   ⚠️ Cliente NO encontrado en UCRM`);
 
-    let numeroLimpio = telefono;
+            console.log(`   ⚠️ Cliente NO encontrado en UCRM`);
 
-    // ========================================
-    // CASO A: ENVIÓ IMAGEN (COMPROBANTE)
-    // ========================================
-    if (tieneImagen) {
-        console.log('   📸 Comprobante recibido de número no registrado');
-        
-        try {
-            const media = await client.decryptFile(message);
-            
-            if (media) {
-                const timestamp = Date.now();
-                const filename = `comprobante_${numeroLimpio}_${timestamp}.jpg`;
-                const filepath = path.join(CONFIG.VOUCHERS_DIR, filename);
-                
-                fs.writeFileSync(filepath, media, 'base64');
-                
-                console.log(`   💾 Comprobante guardado: ${filename}`);
-                
-                const notificacionAdmin = `🔔 COMPROBANTE - NÚMERO NO REGISTRADO\n\n👤 Número: +${numeroLimpio}\n📸 Archivo: ${filename}\n📅 ${new Date().toLocaleString('es-PE', { 
-                    timeZone: 'America/Lima',
-                    dateStyle: 'short',
-                    timeStyle: 'short'
-                })}\n\n⚠️ Este número NO está en UCRM.\nRevisar y agregar manualmente si corresponde.`;
-                
-                await enviarWhatsApp(CONFIG.PHONE_NOTIFICACIONES, notificacionAdmin);
-                
-                console.log(`   ✅ Admin notificado`);
+            if (tieneImagen) {
+                try {
+                    const media = await message.downloadMedia();
+                    if (media) {
+                        const timestamp = Date.now();
+                        const filename = `comprobante_${telefono}_${timestamp}.jpg`;
+                        const filepath = path.join(CONFIG.VOUCHERS_DIR, filename);
+                        fs.writeFileSync(filepath, media.data, 'base64');
+
+                        await enviarWhatsApp(CONFIG.PHONE_NOTIFICACIONES,
+                            `🔔 COMPROBANTE - NÚMERO NO REGISTRADO\n\n👤 Número: +${telefono}\n📸 ${filename}\n⚠️ No está en UCRM.`
+                        );
+                    }
+                } catch (e) {
+                    console.error('Error procesando comprobante:', e.message);
+                }
+                return;
             }
-        } catch (error) {
-            console.error('   ❌ Error procesando comprobante:', error.message);
-        }
-        
-        return;
-    }
 
-    // ========================================
-    // CASO B: ENVIÓ TEXTO SOBRE PAGO
-    // ========================================
-    const palabrasPago = ['pago', 'pagué', 'pagó', 'yape', 'transferencia', 'deposito', 'depósito', 'mes', 'factura', 'recibo'];
-    const esMensajeDePago = palabrasPago.some(palabra => texto.includes(palabra));
+            const palabrasPago = ['pago', 'pagué', 'yape', 'transferencia', 'deposito', 'factura'];
+            if (palabrasPago.some(p => texto.includes(p))) {
+                await enviarWhatsApp(CONFIG.PHONE_NOTIFICACIONES,
+                    `💬 MENSAJE DE PAGO - NO REGISTRADO\n\n👤 +${telefono}\n💬 "${message.body}"\n⚠️ No está en UCRM.`
+                );
+            }
+        });
 
-    if (esMensajeDePago) {
-        console.log('   💬 Mensaje relacionado con pago de número no registrado');
-        
-        const notificacionAdmin = `💬 MENSAJE DE PAGO - NO REGISTRADO\n\n👤 Número: +${numeroLimpio}\n💬 "${message.body}"\n📅 ${new Date().toLocaleString('es-PE', { 
-            timeZone: 'America/Lima',
-            dateStyle: 'short',
-            timeStyle: 'short'
-        })}\n\n⚠️ Número NO está en UCRM.\nCliente reporta pago.`;
-        
-        await enviarWhatsApp(CONFIG.PHONE_NOTIFICACIONES, notificacionAdmin);
-        
-        console.log(`   ✅ Admin notificado`);
-        return;
-    }
+        client.on('disconnected', (reason) => {
+            console.log('❌ WhatsApp desconectado:', reason);
+            whatsappReady = false;
+        });
 
-    // ========================================
-    // CASO C: MENSAJE GENERAL
-    // ========================================
-    console.log('   💬 Mensaje general de número no registrado - IGNORADO');
-});
+        await client.initialize();
 
-        
-
-        
     } catch (error) {
         console.error('❌ Error al inicializar WhatsApp:', error.message);
         process.exit(1);
@@ -703,15 +615,15 @@ async function procesarVoucher(telefono, message, client) {
     const cliente = await buscarClientePorTelefono(telefono);
     
     if (!cliente) {
-      await client.sendText(message.from, "Lo siento, no encontramos tu cuenta. Contacta a soporte.");
+      await client.sendMessage(message.from, "Lo siento, no encontramos tu cuenta. Contacta a soporte.");
       return;
     }
 
     // Descargar imagen del voucher
-    const media = await client.decryptFile(message);
+    const media = await message.downloadMedia();
     
     if (!media) {
-      await client.sendText(message.from, "No pude descargar la imagen. Intenta nuevamente.");
+      await client.sendMessage(message.from, "No pude descargar la imagen. Intenta nuevamente.");
       return;
     }
 
@@ -719,7 +631,7 @@ async function procesarVoucher(telefono, message, client) {
     const timestamp = Date.now();
     const filename = `voucher_${cliente.id}_${timestamp}.jpg`;
     const filepath = path.join(CONFIG.VOUCHERS_DIR, filename);
-    fs.writeFileSync(filepath, media, 'base64');
+    fs.writeFileSync(filepath, media.data, 'base64');
     
     console.log(`✅ Voucher guardado: ${filename}`);
 
@@ -762,7 +674,7 @@ if (datosVoucher.monto) {
 respuesta += `\n⏳ Estamos verificando tu pago.\n`;
 respuesta += `Te confirmaremos en unos minutos. 😊`;
 
-      await client.sendText(message.from, respuesta);
+      await client.sendMessage(message.from, respuesta);
       console.log("✅ Voucher procesado correctamente");
 
     } else {
@@ -772,9 +684,9 @@ respuesta += `Te confirmaremos en unos minutos. 😊`;
         `Voucher recibido - OCR falló: ${filename}`
       );
 
-      await client.sendText(
-        message.from, 
-        `Gracias ${cliente.firstName}, recibimos tu comprobante. ✅\n` +
+      await client.sendMessage(
+      message.from, 
+      `Gracias ${cliente.firstName}, recibimos tu comprobante. ✅\n` +
         `Estamos verificando y te confirmaremos pronto.`
       );
 
@@ -1441,7 +1353,7 @@ async function enviarWhatsApp(telefono, mensaje) {
     
     // ✅ NUEVO: Timeout de 60 segundos
     await Promise.race([
-      whatsappClient.sendText(chatId, mensaje),
+      whatsappClient.sendMessage(chatId, mensaje),
       new Promise((_, reject) => 
         setTimeout(() => reject(new Error('Timeout 60s')), 60000)
       )
@@ -1493,7 +1405,7 @@ async function enviarPDFDesdeMemoria(telefono, mensaje, pdfBuffer, nombreArchivo
         const chatId = `${numeroLimpio}@c.us`;
 
         // 1. ENVIAR MENSAJE DE TEXTO
-        await whatsappClient.sendText(chatId, mensaje);
+        await whatsappClient.sendMessage(chatId, mensaje);
         console.log('✅ Mensaje enviado');
 
         // 2. ENVIAR PDF SI EXISTE
@@ -1502,12 +1414,9 @@ async function enviarPDFDesdeMemoria(telefono, mensaje, pdfBuffer, nombreArchivo
             
             const base64Data = pdfBuffer.toString('base64');
             
-            await whatsappClient.sendFile(
-                chatId,
-                `data:application/pdf;base64,${base64Data}`,
-                nombreArchivo,
-                'Aquí está tu recibo'
-            );
+            const media = new MessageMedia('application/pdf', base64Data, nombreArchivo);
+await whatsappClient.sendMessage(chatId, media);
+
             
             console.log('✅ PDF enviado');
         }
@@ -1627,12 +1536,8 @@ ${facturaId ? `🧾 Factura: #${facturaId}` : ''}
             const numeroLimpio = limpiarTelefono(telefono);
             const chatId = `${numeroLimpio}@c.us`;
             const base64Data = pdfBuffer.toString('base64');
-            await whatsappClient.sendFile(
-              chatId,
-              `data:application/pdf;base64,${base64Data}`,
-              `recibo${pago.id}.pdf`,
-              'Aquí está tu recibo de pago'
-            );
+            const mediaPDF = new MessageMedia('application/pdf', base64Data, `recibo_${pago.id}.pdf`);
+            await whatsappClient.sendMessage(chatId, mediaPDF);
             console.log('✅ PDF enviado');
           } catch (error) {
             console.log('❌ Error enviando PDF:', error.message);
@@ -1814,12 +1719,8 @@ async function procesarRecordatoriosPrevios() {
           const chatId = `${numeroLimpio}@c.us`;
           const base64Data = pdfBuffer.toString('base64');
           
-          await whatsappClient.sendFile(
-            chatId,
-            `data:application/pdf;base64,${base64Data}`,
-            `factura_${factura.number}.pdf`,
-            'Aquí está tu recibo'
-          );
+         const media = new MessageMedia('application/pdf', base64Data, `factura_${factura.numero}.pdf`);
+await whatsappClient.sendMessage(chatId, media);
           
           console.log(`   ✅ PDF enviado: ${factura.number}`);
           pdfEnviados++;
@@ -1861,7 +1762,9 @@ async function verificarPagoCliente(telefono, client, pedirVoucher = false) {
     const cliente = await buscarClientePorTelefono(telefono);
     
     if (!cliente) {
-      await client.sendText(telefono + "@c.us", "Lo siento, no encontramos tu cuenta. Contacta a soporte.");
+      const numeroLimpio = limpiarTelefono(telefono);
+      const chatId = `${numeroLimpio}@c.us`;
+      await client.sendMessage(chatId, "Lo siento, no encontramos tu cuenta. Contacta a soporte.");
       return;
     }
 
@@ -1880,7 +1783,7 @@ Confirmamos tu pago de S/ ${Number(ultimoPago.amount).toFixed(2)}
       
       const numeroLimpio = limpiarTelefono(telefono);
       const chatId = `${numeroLimpio}@c.us`;
-      await client.sendText(chatId, respuesta);
+      await client.sendMessage(chatId, respuesta);
 
       // ✅ Nota actualizada (el PDF ya se envió automáticamente por el monitor)
       await agregarNotaCliente(
@@ -1899,7 +1802,7 @@ respuesta += `• El pago sea a nuestras cuentas oficiales`;
       
       const numeroLimpio = limpiarTelefono(telefono);
       const chatId = `${numeroLimpio}@c.us`;
-      await client.sendText(chatId, respuesta);
+      await client.sendMessage(chatId, respuesta);
 
       // Notificar al admin
       await agregarNotaCliente(
@@ -2043,7 +1946,7 @@ async function enviarResumenDiario() {
       for (const factura of topDeuda) {
         const cliente = await obtenerCliente(factura.clientId);
         if (cliente) {
-          resumen += `   • ${cliente.firstName}: ${factura.diasDeuda} días - S/ ${Number(factura.total).toFixed(2)}\n`;
+          resumen += `   • ${cliente.firstName}: ${factura.diasDeuda} días - S/ ${Number(factura.amountToPay || factura.total || 0).toFixed(2)}\n`;
         }
       }
     } else {
@@ -2784,14 +2687,12 @@ async function procesarRecordatoriosDeuda() {
           
           const base64Data = pdfBuffer.toString('base64');
           
-          await whatsappClient.sendFile(
-            chatId,
-            `data:application/pdf;base64,${base64Data}`,
-            `factura_${factura.numero}.pdf`,
-            'Aquí está tu factura'
-          );
+          const media = new MessageMedia('application/pdf', base64Data, `factura_${factura.numero}.pdf`);
+          await whatsappClient.sendMessage(chatId, media);
 
           console.log(`   ✅ PDF enviado: Factura ${factura.numero}`);
+
+        
           pdfEnviados++;
         } else {
           console.log(`   ⚠️  No se pudo descargar PDF de factura ${factura.numero}`);
